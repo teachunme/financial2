@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>12月份資產負債與收支管理</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg: #f8f9fa;
+            --primary: #2d3436;
+            --accent: #0984e3;
+            --asset-text: #27ae60;
+            --liability-text: #e74c3c;
+        }
+        body { font-family: sans-serif; background: var(--bg); padding: 20px; color: var(--primary); }
+        .container { max-width: 1200px; margin: 0 auto; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .card { background: white; padding: 20px; border-radius: 12px; shadow: 0 4px 12px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        
+        /* 月份選擇器 */
+        .month-selector { display: flex; gap: 10px; overflow-x: auto; padding: 10px 0; margin-bottom: 20px; }
+        .month-btn { padding: 8px 15px; border: 1px solid #ddd; background: white; border-radius: 20px; cursor: pointer; white-space: nowrap; }
+        .month-btn.active { background: var(--accent); color: white; border-color: var(--accent); }
+
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #fdfdfd; font-size: 0.9rem; color: #636e72; }
+        
+        .input-cell { text-align: right; }
+        input { 
+            width: 120px; padding: 6px; border: 1px solid #ddd; border-radius: 4px; text-align: right; 
+            font-family: 'Courier New', Courier, monospace; font-weight: bold;
+        }
+
+        .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .summary-box { background: var(--primary); color: white; padding: 15px; border-radius: 8px; text-align: center; }
+        .summary-box.net { background: #10ac84; }
+
+        .section-title { font-size: 1.1rem; font-weight: bold; color: var(--accent); margin-bottom: 10px; display: block; border-left: 4px solid var(--accent); padding-left: 10px; }
+        
+        .masked { filter: blur(6px); }
+        .btn-save { background: #0984e3; color: white; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>個人財務 12 月份管理系統</h1>
+        <div>
+            <button class="btn-save" onclick="saveAllData()">儲存所有資料</button>
+            <button onclick="toggleMask()" style="padding: 10px;">遮罩金額</button>
+        </div>
+    </header>
+
+    <div id="month-bar" class="month-selector">
+        </div>
+
+    <div class="summary-grid">
+        <div class="summary-box"><div>總資產</div><div id="disp-assets" class="val">0</div></div>
+        <div class="summary-box"><div>總負債/支出</div><div id="disp-liabilities" class="val">0</div></div>
+        <div class="summary-box net"><div>本月淨值</div><div id="disp-net" class="val">0</div></div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+        <div class="card">
+            <span class="section-title">資產明細 (Assets)</span>
+            <table id="asset-table">
+                <thead><tr><th>項目</th><th style="text-align:right">金額 (TWD)</th></tr></thead>
+                <tbody id="asset-body">
+                    </tbody>
+            </table>
+        </div>
+
+        <div class="card">
+            <span class="section-title" style="color: #e17055; border-color: #e17055;">負債與支出 (Liabilities/Expenses)</span>
+            <table id="liability-table">
+                <thead><tr><th>項目</th><th style="text-align:right">金額 (TWD)</th></tr></thead>
+                <tbody id="liability-body">
+                    </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentMonth = 1;
+    // 12 個月份的資料存儲庫
+    let db = JSON.parse(localStorage.getItem('finance_db_12mo')) || {};
+
+    const assetFields = ["銀行存款", "股票/基金", "不動產", "外幣資產", "其他 1", "其他 2", "其他 3"];
+    const liabilityFields = ["房貸", "信貸", "車貸", "各項稅支出", "保險支出", "娛樂支出", "其他 1", "其他 2", "其他 3"];
+
+    function init() {
+        const bar = document.getElementById('month-bar');
+        for (let i = 1; i <= 12; i++) {
+            let btn = document.createElement('button');
+            btn.innerText = i + ' 月';
+            btn.className = 'month-btn' + (i === 1 ? ' active' : '');
+            btn.onclick = () => switchMonth(i);
+            btn.id = 'm-btn-' + i;
+            bar.appendChild(btn);
+        }
+        renderInputs();
+        updateUI();
+    }
+
+    function renderInputs() {
+        const ab = document.getElementById('asset-body');
+        const lb = document.getElementById('liability-body');
+        ab.innerHTML = ''; lb.innerHTML = '';
+
+        assetFields.forEach(f => {
+            ab.innerHTML += `<tr><td>${f}</td><td class="input-cell"><input type="text" class="asset-in" data-name="${f}" oninput="handleInput(this)"></td></tr>`;
+        });
+        liabilityFields.forEach(f => {
+            lb.innerHTML += `<tr><td>${f}</td><td class="input-cell"><input type="text" class="liability-in" data-name="${f}" oninput="handleInput(this)"></td></tr>`;
+        });
+    }
+
+    function switchMonth(m) {
+        currentMonth = m;
+        document.querySelectorAll('.month-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('m-btn-' + m).classList.add('active');
+        updateUI();
+    }
+
+    function handleInput(el) {
+        // 移除非數字字元並格式化
+        let rawVal = el.value.replace(/,/g, '');
+        if (!isNaN(rawVal) && rawVal !== '') {
+            el.value = Number(rawVal).toLocaleString();
+        }
+        updateUI();
+    }
+
+    function updateUI() {
+        const monthData = db[currentMonth] || {};
+        
+        // 填入該月資料
+        document.querySelectorAll('input').forEach(input => {
+            const name = input.getAttribute('data-name');
+            input.value = monthData[name] ? Number(monthData[name]).toLocaleString() : "";
+        });
+
+        calculate();
+    }
+
+    function calculate() {
+        let totalA = 0, totalL = 0;
+        document.querySelectorAll('.asset-in').forEach(i => totalA += Number(i.value.replace(/,/g, '')));
+        document.querySelectorAll('.liability-in').forEach(i => totalL += Number(i.value.replace(/,/g, '')));
+
+        document.getElementById('disp-assets').innerText = totalA.toLocaleString();
+        document.getElementById('disp-liabilities').innerText = totalL.toLocaleString();
+        document.getElementById('disp-net').innerText = (totalA - totalL).toLocaleString();
+    }
+
+    function saveAllData() {
+        // 儲存當前月份到記憶體，再寫入 LocalStorage
+        const monthData = {};
+        document.querySelectorAll('input').forEach(input => {
+            monthData[input.getAttribute('data-name')] = input.value.replace(/,/g, '');
+        });
+        db[currentMonth] = monthData;
+        localStorage.setItem('finance_db_12mo', JSON.stringify(db));
+        alert(currentMonth + ' 月份資料已暫存並儲存到瀏覽器！');
+    }
+
+    function toggleMask() {
+        document.querySelectorAll('.val, input').forEach(el => el.classList.toggle('masked'));
+    }
+
+    window.onload = init;
+</script>
+
+</body>
+</html>
